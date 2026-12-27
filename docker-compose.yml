@@ -1,0 +1,44 @@
+name: rifa-connect
+services:
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_USER: rifa, POSTGRES_PASSWORD: rifa, POSTGRES_DB: rifa }
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U rifa"], interval: 3s, retries: 20 }
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6380:6379"]
+  neo4j:
+    image: neo4j:5-community
+    environment: { NEO4J_AUTH: neo4j/rifa-neo4j }
+    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
+    volumes: [neo4jdata:/data]
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --console-address ":9001"
+    environment: { MINIO_ROOT_USER: rifaminio, MINIO_ROOT_PASSWORD: rifaminio-secret }
+    ports: ["9002:9000", "127.0.0.1:9003:9001"]
+    volumes: [miniodata:/data]
+  # Creates the private bucket once MinIO is up
+  minio-init:
+    image: pgsty/mc:latest
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "until mc alias set local http://minio:9000 rifaminio rifaminio-secret; do sleep 1; done;
+      mc mb --ignore-existing local/rifa"
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+  # Daily PostgreSQL and file backups kept 30 days: docker compose --profile backup up -d
+  backup:
+    image: postgres:17
+    profiles: [backup]
+    environment: { PGPASSWORD: rifa }
+    volumes: ["./backups:/backups", "miniodata:/files:ro"]
+    entrypoint: >
+      /bin/sh -c "while true; do d=$$(date +%F);
+      pg_dump -h postgres -U rifa -Fc rifa > /backups/db-$$d.dump;
+      tar czf /backups/files-$$d.tar.gz -C /files .;
+      find /backups -type f -mtime +30 -delete; sleep 86400; done"
+volumes: { pgdata: {}, neo4jdata: {}, miniodata: {} }

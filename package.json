@@ -1,0 +1,49 @@
+{
+  "name": "rifa-connect-backend",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "infra": "docker compose up -d postgres redis neo4j minio minio-init mailpit",
+    "build:shared": "npm run build -w @rifa/shared",
+    "build": "npm run build:shared && tsc -p tsconfig.json",
+    "typecheck": "npm run build:shared && tsc -p tsconfig.json --noEmit",
+    "start": "npm run build && node dist/main.js",
+    "worker": "npm run build && node dist/worker.js",
+    "seed": "npm run build && node dist/seed.js",
+    "rebuild-graph": "npm run build && node dist/rebuild-graph.js",
+    "test:e2e": "node --test test/acceptance.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.900.0",
+    "@aws-sdk/s3-request-presigner": "^3.900.0",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@rifa/shared": "1.0.0",
+    "bullmq": "^5.58.0",
+    "dotenv": "^17.2.0",
+    "exceljs": "^4.4.0",
+    "firebase-admin": "^13.5.0",
+    "ioredis": "^5.7.0",
+    "jsonwebtoken": "^9.0.2",
+    "neo4j-driver": "^5.28.0",
+    "nodemailer": "^7.0.6",
+    "pdfkit": "^0.17.2",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^24.5.0",
+    "@types/nodemailer": "^7.0.1",
+    "@types/pdfkit": "^0.17.3",
+    "@types/pg": "^8.15.5",
+    "typescript": "~5.9.3"
+  }
+}
