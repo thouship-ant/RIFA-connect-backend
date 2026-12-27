@@ -4,3 +4,5 @@ dist/
 *.log
 backups/
 firebase-service-account.json
+.env.*
+!.env.example
