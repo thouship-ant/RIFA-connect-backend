@@ -14,7 +14,7 @@
     "worker": "npm run build && node dist/worker.js",
     "seed": "npm run build && node dist/seed.js",
     "rebuild-graph": "npm run build && node dist/rebuild-graph.js",
-    "test:e2e": "node --test test/acceptance.test.mjs"
+    "test:e2e": "node --test --test-force-exit --test-timeout=60000 test/acceptance.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.900.0",
@@ -35,6 +35,7 @@
     "pg": "^8.16.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "ws": "^8.23.4",
     "zod": "^4.1.0"
   },
   "devDependencies": {
@@ -44,6 +45,7 @@
     "@types/nodemailer": "^7.0.1",
     "@types/pdfkit": "^0.17.3",
     "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.2",
     "typescript": "~5.9.3"
   }
 }

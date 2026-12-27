@@ -21,6 +21,8 @@ export interface Me {
   business: string | null;
   category: string | null;
   location: string | null;
+  /** The currency this member usually enters amounts in. */
+  currency: string;
   isSystemAdmin: boolean;
   circles: CircleMembership[];
 }
@@ -54,6 +56,11 @@ export interface Referral {
   description: string;
   expectedValue: number | null;
   expectedDate: string | null;
+  expectedCurrency: string | null;
+  /** expectedValue converted to the circle currency at expectedFxRate. */
+  expectedBaseAmount: number | null;
+  expectedFxRate: number | null;
+  expectedFxDate: string | null;
   priority: 'low' | 'medium' | 'high';
   status: ReferralStatus;
   declineReason: string | null;
@@ -73,6 +80,12 @@ export interface ThanksgivingNote {
   businessKind: 'new' | 'repeat';
   amount: number;
   currency: string;
+  /** The amount in the circle currency, with the rate used when it was saved. */
+  baseAmount: number | null;
+  baseCurrency: string | null;
+  fxRate: number | null;
+  fxDate: string | null;
+  fxSource: string | null;
   spentOn: string;
   message: string;
   status: NoteStatus;
@@ -96,6 +109,8 @@ export interface ReportSummary {
   conversionRate: number;
   businessGenerated: Money[];
   amountSpent: Money[];
+  /** Notes you sent or received, by the currency they were entered in. */
+  byCurrency: { currency: string; baseCurrency: string; amount: number; baseAmount: number; notes: number }[];
   notesSent: number;
   byMonth: { month: string; given: number; received: number; won: number }[];
 }
@@ -123,6 +138,12 @@ export interface AuditEntry {
   entityId: string;
   detail: unknown;
   createdAt: string;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  /** Pass as `before` for the next page; null on the last one. */
+  next: string | null;
 }
 
 export interface Connection {

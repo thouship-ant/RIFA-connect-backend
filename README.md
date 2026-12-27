@@ -25,6 +25,20 @@ For a phone on Wi-Fi, set `HOST=0.0.0.0` (on a trusted network only, since demo 
 
 For Android push, set `FCM_SERVICE_ACCOUNT` to a Firebase service account file for the worker.
 
+## Who sees what
+
+Only circle admins see members' contact details, locations, roles and connections. Other members get name, business and category, so they can choose who to refer to. A referral still shows the referred person's contact to its two participants. Admins can invite a new admin or promote a member.
+
+## Live updates
+
+Signed-in apps open a WebSocket at `/ws` and send their token as the first message. Database triggers announce every change, from the API or the worker, and the API sends the affected users the topic name only; the apps then fetch through the normal, permission-checked endpoints. While connected, the apps reuse what they have loaded. If the socket drops, they load on each visit again and reconnect with a growing delay. In production the HTTPS proxy must allow WebSocket upgrades on `/ws`.
+
+## Currencies
+
+Totals are in the circle's currency, INR by default. A member's default currency follows the country code of their mobile number (`packages/shared/src/countries.ts`) until they choose one in Profile. They can also pick any other supported currency per amount (`packages/shared/src/money.ts`). Each amount keeps the original value and currency, the converted value, the rate, the rate's date and its source.
+
+Rates come from [Exchange Rate API](https://www.exchangerate-api.com) (free, updated daily, attribution required; only the currency code is sent). Set `FX_URL` to use another service with the same response shape. The rate is the latest one when the record is saved, not the rate on the spending date. Editing an amount keeps the saved rate; changing the currency fetches a new one. If the service is down, the last known rate is used with its own date.
+
 ## Shared contract
 
 `packages/shared` holds the types, validation rules and API client. This repository owns it; the frontend keeps a copy. After changing it, run `npm run sync:shared` in the frontend and commit both.

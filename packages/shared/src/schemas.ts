@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CURRENCIES, DEFAULT_CURRENCY, fitsCurrency } from './money.js';
 
 export const REFERRAL_TYPES = ['inside', 'outside'] as const;
 export const OPPORTUNITIES = ['product', 'hotel_stay', 'service'] as const;
@@ -23,7 +24,9 @@ const text = (max: number) => z.string().trim().min(1, 'Required').max(max);
 const optionalText = (max: number) => z.string().trim().max(max).optional();
 const id = z.uuid();
 const date = z.iso.date();
-const amount = z.number().positive().max(999_999_999).multipleOf(0.01);
+const amount = z.number().positive().max(999_999_999).multipleOf(0.001);
+export const currencySchema = z.enum(CURRENCIES, { error: 'Unsupported currency' });
+const tooPrecise = (currency: string) => `${currency} amounts cannot have that many decimal places`;
 export const mobileSchema = z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Use international format, e.g. +971501234567');
 export const emailSchema = z.email().max(200).transform((v) => v.toLowerCase());
 export const identifierSchema = z.union([mobileSchema, emailSchema], { error: 'Enter a mobile number (+971…) or email' });
@@ -36,12 +39,13 @@ export const profileSchema = z.object({
   business: optionalText(160),
   category: optionalText(80),
   location: optionalText(120),
+  currency: currencySchema.optional(),
   mobile: mobileSchema.optional(),
   email: emailSchema.optional(),
 });
 
 export const inviteSchema = z
-  .object({ name: text(120), mobile: mobileSchema.optional(), email: emailSchema.optional() })
+  .object({ name: text(120), mobile: mobileSchema.optional(), email: emailSchema.optional(), role: z.enum(['member', 'admin']).optional() })
   .refine((v) => v.mobile || v.email, { error: 'Mobile or email is required', path: ['mobile'] });
 
 export const createReferralSchema = z
@@ -55,12 +59,15 @@ export const createReferralSchema = z
     opportunity: z.enum(OPPORTUNITIES),
     description: text(500),
     expectedValue: amount.optional(),
+    /** Currency of expectedValue. The member's own currency is used by the apps. */
+    expectedCurrency: currencySchema.default(DEFAULT_CURRENCY),
     expectedDate: date.optional(),
     priority: z.enum(PRIORITIES).default('medium'),
     confirmDuplicate: z.boolean().optional(),
   })
   .superRefine((v, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    if (v.expectedValue && !fitsCurrency(v.expectedValue, v.expectedCurrency)) fail('expectedValue', tooPrecise(v.expectedCurrency));
     if (v.type === 'inside' && !v.referredMemberId) fail('referredMemberId', 'Pick the referred member');
     if (v.type === 'outside') {
       if (!v.contact) fail('contact', 'Enter the referred person');
@@ -83,18 +90,22 @@ export const createNoteSchema = z
     /** Set for direct spending with no referral: the member who spent with you. */
     spenderId: id.optional(),
     amount,
-    currency: z.string().regex(/^[A-Z]{3}$/),
+    currency: currencySchema,
     spentOn: date,
     message: text(1000),
     businessKind: z.enum(['new', 'repeat']),
     attachmentKey: z.string().max(300).optional(),
   })
-  .refine((v) => !!v.referralId !== !!v.spenderId, { error: 'Choose either a referral or a spender', path: ['spenderId'] });
+  .refine((v) => !!v.referralId !== !!v.spenderId, { error: 'Choose either a referral or a spender', path: ['spenderId'] })
+  .superRefine((v, ctx) => {
+    if (!fitsCurrency(v.amount, v.currency)) ctx.addIssue({ code: 'custom', path: ['amount'], message: tooPrecise(v.currency) });
+  });
 
 export const updateNoteSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('edit'),
     amount: amount.optional(),
+    currency: currencySchema.optional(),
     spentOn: date.optional(),
     message: optionalText(1000),
     businessKind: z.enum(['new', 'repeat']).optional(),
@@ -116,7 +127,7 @@ export const circleRulesSchema = z.object({
 
 export const createCircleSchema = z.object({
   name: text(120),
-  currency: z.string().regex(/^[A-Z]{3}$/).default('AED'),
+  currency: currencySchema.default(DEFAULT_CURRENCY),
   admin: inviteSchema,
 });
 

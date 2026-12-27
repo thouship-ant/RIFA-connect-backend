@@ -4,12 +4,14 @@ import { createReferralSchema, label, privateNoteSchema, Referral, REFERRAL_STAT
 import { audit, graphEvent, one, query, tx } from './db';
 import { AuthGuard, AuthUser, requireMember, User, uuid, Zod } from './common';
 import { notify } from './notify';
+import { convert, quote } from './fx';
 
 const SELECT = `SELECT r.id, r.circle_id AS "circleId", r.referrer_id AS "referrerId", a.name AS "referrerName",
   r.receiver_id AS "receiverId", b.name AS "receiverName", r.type, r.referred_member_id AS "referredMemberId",
   COALESCE(rm.name, c.name) AS "referredName", COALESCE(rm.mobile, c.mobile) AS "referredMobile",
   COALESCE(rm.email, c.email) AS "referredEmail", r.contact_id AS "contactId", r.opportunity, r.description,
-  r.expected_value AS "expectedValue", r.expected_date AS "expectedDate", r.priority, r.status,
+  r.expected_value AS "expectedValue", r.expected_date AS "expectedDate", r.expected_currency AS "expectedCurrency",
+  r.expected_base_amount AS "expectedBaseAmount", r.expected_fx_rate AS "expectedFxRate", r.expected_fx_date AS "expectedFxDate", r.priority, r.status,
   r.decline_reason AS "declineReason", r.private_note AS "privateNote", r.created_at AS "createdAt"
   FROM referrals r JOIN members a ON a.id=r.referrer_id JOIN members b ON b.id=r.receiver_id
   LEFT JOIN members rm ON rm.id=r.referred_member_id LEFT JOIN contacts c ON c.id=r.contact_id`;
@@ -83,6 +85,9 @@ export class ReferralController {
       if (!(await active(b.referredMemberId!))) throw new BadRequestException('Referred member is not active');
     }
 
+    // Looked up before the transaction so a slow rate service holds no locks
+    const fx = b.expectedValue ? await quote(b.expectedCurrency, circle.currency) : null;
+
     const id = await tx(async (db) => {
       // Serialises referrals to one receiver so the duplicate check cannot be raced
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [b.receiverId]);
@@ -106,9 +111,11 @@ export class ReferralController {
       ))!.id;
       const { id } = (await one(
         `INSERT INTO referrals (circle_id, referrer_id, receiver_id, type, referred_member_id, contact_id, opportunity,
-           description, expected_value, expected_date, priority) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+           description, expected_value, expected_date, priority, expected_currency, expected_base_amount, expected_fx_rate, expected_fx_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
         [b.circleId, u.id, b.receiverId, b.type, inside ? b.referredMemberId : null, contactId, b.opportunity,
-          b.description, b.expectedValue ?? null, b.expectedDate ?? null, b.priority], db,
+          b.description, b.expectedValue ?? null, b.expectedDate ?? null, b.priority,
+          fx && b.expectedCurrency, fx && convert(b.expectedValue!, fx), fx?.rate ?? null, fx?.date ?? null], db,
       ))!;
       await db.query(`INSERT INTO referral_history (referral_id, new_status, changed_by) VALUES ($1,'sent',$2)`, [id, u.id]);
       await audit(db, { circleId: b.circleId, actorId: u.id, action: 'referral.create', entityType: 'referral', entityId: id });

@@ -7,9 +7,25 @@ import { connections } from './graph';
 import { notify } from './notify';
 import { loadNotes } from './notes';
 
+/** What a member who is not an admin sees of others: enough to choose who to refer to, no contact details. */
+const PICKER_COLS = `m.id, m.name, NULL AS mobile, NULL AS email, m.business, m.category, NULL AS location, 'member' AS role, cm.status`;
+
+const AUDIT_PAGE = 10;
+const pageSchema = z.object({ before: z.string().regex(/^\d{1,18}$/).optional() });
+
 const MEMBER_COLS = `m.id, m.name, m.mobile, m.email, m.business, m.category, m.location, cm.role, cm.status`;
 const AUDIT_SQL = `SELECT a.id::text, m.name AS "actorName", a.action, a.entity_type AS "entityType", a.entity_id AS "entityId",
   a.detail, a.created_at AS "createdAt" FROM audit_log a LEFT JOIN members m ON m.id=a.actor_id`;
+
+/** Newest first, ten at a time. `next` is passed back as `before` to get the following page. */
+async function auditPage(before?: string, circleId?: string) {
+  const rows = await query(
+    `${AUDIT_SQL} WHERE ($1::uuid IS NULL OR a.circle_id=$1) AND ($2::bigint IS NULL OR a.id < $2) ORDER BY a.id DESC LIMIT $3`,
+    [circleId ?? null, before ?? null, AUDIT_PAGE + 1], // one extra row shows whether more exist
+  );
+  const items = rows.slice(0, AUDIT_PAGE);
+  return { items, next: rows.length > AUDIT_PAGE ? items[items.length - 1].id : null };
+}
 
 /** Finds the account by mobile or email, or creates it, then invites it to the circle. */
 async function inviteToCircle(db: Db, circleId: string, i: z.output<typeof inviteSchema>, role: 'member' | 'admin') {
@@ -37,10 +53,11 @@ export class CircleController {
     // Only admins see people who are not active yet, or no longer
     const wanted = me.role === 'admin' && status ? status : 'active';
     const like = `%${String(search ?? '').replace(/[\\%_]/g, '\\$&')}%`;
+    const admin = me.role === 'admin';
     return query(
-      `SELECT ${MEMBER_COLS} FROM circle_members cm JOIN members m ON m.id=cm.member_id
+      `SELECT ${admin ? MEMBER_COLS : PICKER_COLS} FROM circle_members cm JOIN members m ON m.id=cm.member_id
        WHERE cm.circle_id=$1 AND cm.status=$2
-         AND (m.name ILIKE $3 OR m.business ILIKE $3 OR m.category ILIKE $3 OR m.location ILIKE $3)
+         AND (m.name ILIKE $3 OR m.business ILIKE $3 OR m.category ILIKE $3${admin ? ' OR m.location ILIKE $3' : ''})
        ORDER BY m.name LIMIT 500`,
       [circleId, wanted, like],
     );
@@ -57,8 +74,9 @@ export class CircleController {
   async invite(@User() u: AuthUser, @Param('circleId', uuid) circleId: string, @Body(new Zod(inviteSchema)) body: z.output<typeof inviteSchema>) {
     await requireAdmin(circleId, u.id);
     const memberId = await tx(async (db) => {
-      const id = await inviteToCircle(db, circleId, body, 'member');
-      await audit(db, { circleId, actorId: u.id, action: 'member.invite', entityType: 'member', entityId: id });
+      const role = body.role ?? 'member';
+      const id = await inviteToCircle(db, circleId, body, role);
+      await audit(db, { circleId, actorId: u.id, action: 'member.invite', entityType: 'member', entityId: id, detail: { role } });
       await notify(db, [id], 'You are invited to RIFA Connect', 'Sign in with this mobile or email and save your profile to join.', 'member', id);
       return id;
     });
@@ -86,6 +104,8 @@ export class CircleController {
       );
       await audit(db, { circleId, actorId: u.id, action: 'member.update', entityType: 'member', entityId: memberId, detail: { before, after: body } });
       await graphEvent(db, 'membership', circleId, memberId);
+      if (body.role && body.role !== before.role)
+        await notify(db, [memberId], 'Your role changed', body.role === 'admin' ? 'You are now a circle admin.' : 'You are no longer a circle admin.', 'member', memberId);
       if (body.status === 'active' && before.status !== 'active')
         await notify(db, [memberId], 'Membership approved', 'You can now give and receive referrals.', 'member', memberId);
     });
@@ -133,9 +153,9 @@ export class CircleController {
   }
 
   @Get('audit')
-  async auditLog(@User() u: AuthUser, @Param('circleId', uuid) circleId: string) {
+  async auditLog(@User() u: AuthUser, @Param('circleId', uuid) circleId: string, @Query(new Zod(pageSchema)) q: { before?: string }) {
     await requireAdmin(circleId, u.id);
-    return query(`${AUDIT_SQL} WHERE a.circle_id=$1 ORDER BY a.id DESC LIMIT 200`, [circleId]);
+    return auditPage(q.before, circleId);
   }
 
   private member(circleId: string, memberId: string) {
@@ -205,7 +225,7 @@ export class SystemAdminController {
   }
 
   @Get('audit')
-  auditLog() {
-    return query(`${AUDIT_SQL} ORDER BY a.id DESC LIMIT 500`);
+  auditLog(@Query(new Zod(pageSchema)) q: { before?: string }) {
+    return auditPage(q.before);
   }
 }

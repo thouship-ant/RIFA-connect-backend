@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpException, Patch, Post, Req, Unautho
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { otpRequestSchema, otpVerifySchema, profileSchema, Me } from '@rifa/shared';
+import { otpRequestSchema, otpVerifySchema, profileSchema, Me, currencyForMobile } from '@rifa/shared';
 import { env } from './config';
 import { audit, graphEvent, one, query, tx } from './db';
 import { redis, sendEmail, sendSms } from './infra';
@@ -52,7 +52,7 @@ export class AuthController {
 
 async function loadMe(id: string): Promise<Me> {
   const m = await one(
-    `SELECT id, name, mobile, email, business, category, location, is_system_admin AS "isSystemAdmin" FROM members WHERE id=$1`,
+    `SELECT id, name, mobile, email, business, category, location, currency, is_system_admin AS "isSystemAdmin" FROM members WHERE id=$1`,
     [id],
   );
   const circles = await query(
@@ -60,7 +60,8 @@ async function loadMe(id: string): Promise<Me> {
      JOIN circles c ON c.id=cm.circle_id WHERE cm.member_id=$1 AND cm.status <> 'removed' ORDER BY c.name`,
     [id],
   );
-  return { ...m, circles };
+  // Until the member picks one, the currency follows their mobile number's country code
+  return { ...m, currency: m.currency ?? currencyForMobile(m.mobile), circles };
 }
 
 const deviceSchema = z.object({ token: z.string().min(10).max(500) });
@@ -80,8 +81,8 @@ export class MeController {
       try {
         await db.query(
           `UPDATE members SET name=$2, business=$3, category=$4, location=$5,
-             mobile=COALESCE($6, mobile), email=COALESCE($7, email) WHERE id=$1`,
-          [u.id, p.name, p.business || null, p.category || null, p.location || null, p.mobile ?? null, p.email ?? null],
+             mobile=COALESCE($6, mobile), email=COALESCE($7, email), currency=COALESCE($8, currency) WHERE id=$1`,
+          [u.id, p.name, p.business || null, p.category || null, p.location || null, p.mobile ?? null, p.email ?? null, p.currency ?? null],
         );
       } catch (e: any) {
         if (e.code === '23505') throw new ConflictException('That mobile or email belongs to another account');

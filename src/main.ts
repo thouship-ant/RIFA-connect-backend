@@ -10,6 +10,8 @@ import { CircleController, ContactController, SystemAdminController } from './ci
 import { ReferralController } from './referrals';
 import { AttachmentController, NoteController } from './notes';
 import { ReportController } from './reports';
+import { backfillRates, FxController } from './fx';
+import { startRealtime } from './realtime';
 import { Controller, Get } from '@nestjs/common';
 
 @Controller('health')
@@ -24,7 +26,7 @@ class HealthController {
 @Module({
   controllers: [
     HealthController, AuthController, MeController, CircleController, ContactController, SystemAdminController,
-    ReferralController, NoteController, AttachmentController, ReportController,
+    ReferralController, FxController, NoteController, AttachmentController, ReportController,
   ],
   providers: [AuthGuard, SystemAdminGuard],
 })
@@ -40,6 +42,8 @@ async function main() {
   app.enableShutdownHooks();
   // Demo mode returns sign-in codes, so keep it off the network unless HOST says otherwise
   await app.listen(env.port, process.env.HOST ?? (env.otpDevEcho ? '127.0.0.1' : '0.0.0.0'));
+  startRealtime(app.getHttpServer());
   console.log(`API listening on http://localhost:${env.port}`);
+  backfillRates().catch((e) => console.warn(`Currency backfill will retry on next start: ${e.message}`));
 }
 void main();

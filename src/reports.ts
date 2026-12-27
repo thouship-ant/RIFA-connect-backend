@@ -2,7 +2,7 @@ import { Controller, ForbiddenException, Get, Query, Res, UseGuards } from '@nes
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
-import { label, moneyList, REFERRAL_TYPES, ReportSummary, Dashboard } from '@rifa/shared';
+import { label, money, moneyList, rateText, REFERRAL_TYPES, ReportSummary, Dashboard } from '@rifa/shared';
 import { one, query } from './db';
 import { AuthGuard, AuthUser, requireMember, User, Zod } from './common';
 
@@ -28,9 +28,9 @@ async function summary(f: Filter, userId: string): Promise<ReportSummary> {
     AND ($3::date IS NULL OR n.spent_on >= $3::date) AND ($4::date IS NULL OR n.spent_on <= $4::date)
     AND ($5::text IS NULL OR n.type=$5)`;
   /** EXISTS counts each note once, even when one member holds both credit roles. */
-  const credited = (role: string) => `SELECT n.currency, sum(n.amount) AS amount FROM thanksgiving_notes n
+  const credited = (role: string) => `SELECT COALESCE(n.base_currency, n.currency) AS currency, sum(COALESCE(n.base_amount, n.amount)) AS amount FROM thanksgiving_notes n
     WHERE ${noteWhere} AND EXISTS (SELECT 1 FROM note_recipients x WHERE x.note_id=n.id AND x.credit_role='${role}'
-      AND ($2::uuid IS NULL OR x.member_id=$2)) GROUP BY n.currency ORDER BY n.currency`;
+      AND ($2::uuid IS NULL OR x.member_id=$2)) GROUP BY 1 ORDER BY 1`;
 
   const totals = (await one(
     `SELECT count(*) FILTER (WHERE $2::uuid IS NULL OR r.referrer_id=$2)::int AS given,
@@ -55,9 +55,28 @@ async function summary(f: Filter, userId: string): Promise<ReportSummary> {
     conversionRate: totals.total ? totals.won / totals.total : 0,
     businessGenerated: await query(credited('referrer'), p),
     amountSpent: await query(credited('spender'), p),
+    byCurrency: await query(
+      `SELECT n.currency, COALESCE(n.base_currency, n.currency) AS "baseCurrency", sum(n.amount) AS amount,
+         sum(COALESCE(n.base_amount, n.amount)) AS "baseAmount", count(*)::int AS notes
+       FROM thanksgiving_notes n WHERE ${noteWhere} AND ${involved} GROUP BY 1, 2 ORDER BY 1`, p,
+    ),
     notesSent: sent.n,
     byMonth,
   };
+}
+
+const involved = `($2::uuid IS NULL OR n.sender_id=$2 OR EXISTS (SELECT 1 FROM note_recipients x WHERE x.note_id=n.id AND x.member_id=$2))`;
+
+/** Each converted note with the rate used. Own records only: circle admins get totals (TG-08). */
+function conversions(f: Filter, userId: string) {
+  return query(
+    `SELECT n.spent_on AS date, n.amount, n.currency, n.fx_rate AS rate, n.fx_date AS "rateDate", n.fx_source AS source,
+       n.base_amount AS "baseAmount", n.base_currency AS "baseCurrency"
+     FROM thanksgiving_notes n WHERE n.circle_id=$1 AND n.status IN ('sent','confirmed') AND n.base_currency <> n.currency
+       AND ($3::date IS NULL OR n.spent_on >= $3::date) AND ($4::date IS NULL OR n.spent_on <= $4::date)
+       AND ($5::text IS NULL OR n.type=$5) AND ${involved} ORDER BY n.spent_on`,
+    [f.circleId, userId, f.from ?? null, f.to ?? null, f.type ?? null],
+  );
 }
 
 const rows = (s: ReportSummary): [string, string | number][] => [
@@ -108,6 +127,7 @@ export class ReportController {
   @Get('export')
   async export(@User() u: AuthUser, @Query(new Zod(filterSchema.extend({ format: z.enum(['xlsx', 'pdf']) }))) f: Filter & { format: 'xlsx' | 'pdf' }, @Res() res: any) {
     const s = await summary(f, u.id);
+    const converted = f.scope === 'mine' ? await conversions(f, u.id) : [];
     const subtitle = [
       f.scope === 'circle' ? 'Circle totals' : u.name,
       `Period: ${f.from ?? 'start'} to ${f.to ?? 'today'}`,
@@ -122,6 +142,15 @@ export class ReportController {
       sheet.getColumn(2).width = 28;
       const months = book.addWorksheet('By month');
       months.addRows([['Month', 'Given', 'Received', 'Won'], ...s.byMonth.map((m) => [m.month, m.given, m.received, m.won])]);
+      const byCurrency = book.addWorksheet('By currency');
+      byCurrency.addRows([['Currency', 'Amount', 'Converted to', 'Converted amount', 'Notes'],
+        ...s.byCurrency.map((c) => [c.currency, c.amount, c.baseCurrency, c.baseAmount, c.notes])]);
+      if (converted.length) {
+        const detail = book.addWorksheet('Conversions');
+        detail.addRows([['Date spent', 'Amount', 'Currency', 'Rate', 'Rate date', 'Rate source', 'Converted amount', 'Converted to'],
+          ...converted.map((c) => [c.date, c.amount, c.currency, c.rate, c.rateDate, c.source, c.baseAmount, c.baseCurrency])]);
+        detail.columns.forEach((col) => (col.width = 18));
+      }
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.end(Buffer.from(await book.xlsx.writeBuffer()));
     } else {
@@ -133,6 +162,11 @@ export class ReportController {
       for (const [k, v] of rows(s)) doc.text(`${k}: ${v}`);
       doc.moveDown().text('By month');
       for (const m of s.byMonth) doc.text(`${m.month}: given ${m.given}, received ${m.received}, won ${m.won}`);
+      if (converted.length) {
+        doc.moveDown().text('Currency conversions').fontSize(10);
+        for (const c of converted)
+          doc.text(`${c.date}: ${money({ currency: c.currency, amount: c.amount })} = ${money({ currency: c.baseCurrency, amount: c.baseAmount })} at ${rateText(c.currency, c.baseCurrency, c.rate)} (rate of ${c.rateDate})`);
+      }
       doc.end();
     }
   }

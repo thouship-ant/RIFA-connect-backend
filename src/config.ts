@@ -27,6 +27,8 @@ export const env = {
   },
   jwtSecret: need('JWT_SECRET'),
   webOrigin: (process.env.WEB_ORIGIN ?? 'http://localhost:5173').split(','),
+  /** Exchange rates: GET {fxUrl}/{currency} returning { result, rates, time_last_update_unix }. */
+  fxUrl: process.env.FX_URL || 'https://open.er-api.com/v6/latest',
   smtpUrl: process.env.SMTP_URL,
   mailFrom: process.env.MAIL_FROM ?? 'RIFA Connect <no-reply@rifa.local>',
   smsWebhook: process.env.SMS_WEBHOOK_URL,
