@@ -1,0 +1,89 @@
+# Production on one server. See deploy.md.
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+name: rifa-prod
+
+services:
+  api:
+    build: .
+    env_file: .env.production
+    environment: { PORT: "4100" }
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      neo4j: { condition: service_started }
+      minio: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4100/health"]
+      interval: 10s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    build: .
+    command: node dist/worker.js
+    env_file: .env.production
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy } # the API runs the database migrations
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: rifa
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}"
+      POSTGRES_DB: rifa
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rifa"]
+      interval: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes: [redisdata:/data]
+    restart: unless-stopped
+
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env.production}"
+    volumes: [neo4jdata:/data]
+    restart: unless-stopped
+
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --address :9100
+    environment:
+      MINIO_ROOT_USER: "${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env.production}"
+      MINIO_ROOT_PASSWORD: "${S3_SECRET_KEY:?set S3_SECRET_KEY in .env.production}"
+    volumes: [miniodata:/data]
+    restart: unless-stopped
+
+  # Creates the private bucket once MinIO is up, then exits
+  minio-init:
+    image: pgsty/mc:latest
+    depends_on: [minio]
+    environment:
+      S3_USER: "${S3_ACCESS_KEY}"
+      S3_PASS: "${S3_SECRET_KEY}"
+    entrypoint: >
+      /bin/sh -c 'until mc alias set local http://minio:9100 "$$S3_USER" "$$S3_PASS"; do sleep 1; done;
+      mc mb --ignore-existing local/rifa'
+
+  # HTTPS for both host names; certificates are obtained automatically
+  proxy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      API_DOMAIN: "${API_DOMAIN:?set API_DOMAIN in .env.production}"
+      FILES_DOMAIN: "${FILES_DOMAIN:?set FILES_DOMAIN in .env.production}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    restart: unless-stopped
+    depends_on: [api, minio]
+
+volumes: { pgdata: {}, redisdata: {}, neo4jdata: {}, miniodata: {}, caddydata: {} }

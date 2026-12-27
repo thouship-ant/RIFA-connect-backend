@@ -1,6 +1,6 @@
 # Deploying the backend
 
-Two processes run from one Docker image: the **API** (HTTP and WebSocket, port 4000) and the **worker** (notifications, reminders, graph copy). Deploy this before the [frontend](https://github.com/thouship-ant/RIFA-connect-frontend).
+Two processes run from one Docker image: the **API** (HTTP and WebSocket, port 4100 in production) and the **worker** (notifications, reminders, graph copy). Deploy this before the [frontend](https://github.com/thouship-ant/RIFA-connect-frontend).
 
 ## 1. What you need
 
@@ -19,7 +19,7 @@ Keep these in a `.env.production` file on the server, or in your host's secret s
 
 ```bash
 NODE_ENV=production
-PORT=4000
+PORT=4100
 
 DATABASE_URL=postgres://rifa:STRONG_PASSWORD@postgres:5432/rifa
 REDIS_URL=redis://redis:6379
@@ -27,7 +27,7 @@ NEO4J_URL=bolt://neo4j:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=STRONG_PASSWORD
 
-S3_ENDPOINT=http://minio:9000                  # how the server reaches storage
+S3_ENDPOINT=http://minio:9100                  # how the server reaches storage
 S3_PUBLIC_ENDPOINT=https://files.example.com   # how browsers and phones reach it
 S3_REGION=us-east-1
 S3_BUCKET=rifa
@@ -59,71 +59,15 @@ FX_URL=https://open.er-api.com/v6/latest            # exchange rates
 
 ## 3. Option A: one server with Docker Compose
 
-Point `api.example.com` and `files.example.com` at the server and open ports 80 and 443. Create these two files beside `.env.production`. Do **not** use `docker-compose.yml` here: it is for development and has well-known passwords.
+Point `api.example.com` and `files.example.com` at the server and open ports 80 and 443. This uses [docker-compose.prod.yml](docker-compose.prod.yml) and [Caddyfile](Caddyfile), which gets certificates and passes WebSockets through by itself. Do **not** use `docker-compose.yml` here: it is for development and has well-known passwords.
 
-`docker-compose.prod.yml`
+Add these to `.env.production`, then start:
 
-```yaml
-name: rifa-prod
-services:
-  api:
-    build: .
-    env_file: .env.production
-    restart: unless-stopped
-    depends_on: [postgres, redis, neo4j, minio]
-  worker:
-    build: .
-    command: node dist/worker.js
-    env_file: .env.production
-    restart: unless-stopped
-    depends_on: [api]
-  postgres:
-    image: postgres:17
-    environment: { POSTGRES_USER: rifa, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: rifa }
-    volumes: [pgdata:/var/lib/postgresql/data]
-    restart: unless-stopped
-  redis:
-    image: redis:7-alpine
-    command: redis-server --appendonly yes --maxmemory-policy noeviction
-    volumes: [redisdata:/data]
-    restart: unless-stopped
-  neo4j:
-    image: neo4j:5-community
-    environment: { NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD}" }
-    volumes: [neo4jdata:/data]
-    restart: unless-stopped
-  minio:
-    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    command: server /data
-    environment: { MINIO_ROOT_USER: "${S3_ACCESS_KEY}", MINIO_ROOT_PASSWORD: "${S3_SECRET_KEY}" }
-    volumes: [miniodata:/data]
-    restart: unless-stopped
-  minio-init:
-    image: pgsty/mc:latest
-    depends_on: [minio]
-    environment: { USER: "${S3_ACCESS_KEY}", PASS: "${S3_SECRET_KEY}" }
-    entrypoint: >
-      /bin/sh -c "until mc alias set local http://minio:9000 $$USER $$PASS; do sleep 1; done; mc mb --ignore-existing local/rifa"
-  proxy:
-    image: caddy:2
-    ports: ["80:80", "443:443"]
-    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddydata:/data]
-    restart: unless-stopped
-volumes: { pgdata: {}, redisdata: {}, neo4jdata: {}, miniodata: {}, caddydata: {} }
+```bash
+API_DOMAIN=api.example.com
+FILES_DOMAIN=files.example.com
+POSTGRES_PASSWORD=STRONG_PASSWORD   # the same value as in DATABASE_URL
 ```
-
-`Caddyfile` (Caddy gets certificates and passes WebSockets through by itself)
-
-```
-api.example.com {
-    reverse_proxy api:4000
-}
-files.example.com {
-    reverse_proxy minio:9000
-}
-```
-
-Add `POSTGRES_PASSWORD` to `.env.production` (the same value as in `DATABASE_URL`), then start:
 
 ```bash
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
@@ -133,7 +77,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 
 ```bash
 docker build -t rifa-backend .
-docker run --env-file .env.production -p 4000:4000 rifa-backend                      # API
+docker run --env-file .env.production -p 4100:4100 rifa-backend                      # API
 docker run --env-file .env.production rifa-backend node dist/worker.js               # worker
 ```
 

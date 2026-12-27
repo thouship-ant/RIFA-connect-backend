@@ -1,0 +1,8 @@
+# Used by docker-compose.prod.yml. Host names come from .env.production.
+{$API_DOMAIN} {
+	reverse_proxy api:4100
+}
+
+{$FILES_DOMAIN} {
+	reverse_proxy minio:9100
+}
